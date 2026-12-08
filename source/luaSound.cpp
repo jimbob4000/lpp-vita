@@ -53,6 +53,7 @@ static volatile bool mustExit = false;
 static uint8_t ids[] = {0, 1, 2, 3, 4, 5, 6 ,7}; // Change this if you edit AUDIO_CHANNELS macro
 
 extern void replace_header_handle(mpg123_handle *handle);
+void luaSoundFx_init(lua_State *L);
 
 // Audio thread code
 static int audioThread(unsigned int args, void* arg) {
@@ -618,6 +619,7 @@ void luaSound_init(lua_State *L) {
 	lua_newtable(L);
 	luaL_setfuncs(L, Sound_functions, 0);
 	lua_setglobal(L, "Sound");
+	luaSoundFx_init(L);
 	VariableRegister(L, IMAGE_CAPTURE);
 	VariableRegister(L, VIDEO_CAPTURE_START);
 	VariableRegister(L, VIDEO_CAPTURE_END);
