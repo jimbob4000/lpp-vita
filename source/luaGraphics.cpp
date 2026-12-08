@@ -79,6 +79,119 @@ extern int FORMAT_JPG;
 static bool draw_state = false;
 #endif
 
+// Faster PNG loading for RetroFlow covers (2026-12-08).
+// vita2d_load_PNG_file gives libpng a reader that makes one sceIoRead call for every small
+// request (chunk headers, CRCs, 8 KB blocks of image data). On the Vita that made each
+// 250x320 cover take ~75 ms. Reading the whole file with one call and decoding from memory
+// takes ~27 ms. The decode steps match vita2d's own PNG loader (libvita2d by xerpi, MIT);
+// the memory reader stops at the end of the file instead of reading past it. If anything
+// fails (truncated or damaged file, out of memory), the original vita2d loader is used,
+// so odd files behave exactly as before.
+struct lpp_png_mem {
+	const unsigned char *data;
+	size_t size;
+	size_t pos;
+};
+
+static void lpp_png_read_mem(png_structp png_ptr, png_bytep out, png_size_t length)
+{
+	lpp_png_mem *m = (lpp_png_mem *)png_get_io_ptr(png_ptr);
+	if (length > m->size - m->pos)
+		png_error(png_ptr, "read past end of PNG data");
+	memcpy(out, m->data + m->pos, length);
+	m->pos += length;
+}
+
+static vita2d_texture *lpp_decode_PNG_mem(const unsigned char *data, size_t size)
+{
+	if (size < 8 || png_sig_cmp((png_const_bytep)data, 0, 8) != 0)
+		return NULL;
+	lpp_png_mem m = { data, size, 8 };
+	png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+	if (png_ptr == NULL)
+		return NULL;
+	png_infop info_ptr = png_create_info_struct(png_ptr);
+	if (info_ptr == NULL) {
+		png_destroy_read_struct(&png_ptr, NULL, NULL);
+		return NULL;
+	}
+	png_bytep *volatile row_ptrs = NULL;
+	vita2d_texture *volatile texture = NULL;
+	if (setjmp(png_jmpbuf(png_ptr))) {
+		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+		if (row_ptrs != NULL)
+			free(row_ptrs);
+		if (texture != NULL)
+			vita2d_free_texture(texture); // never drawn, safe to free straight away
+		return NULL;
+	}
+	png_set_read_fn(png_ptr, &m, lpp_png_read_mem);
+	png_set_sig_bytes(png_ptr, 8);
+	png_read_info(png_ptr, info_ptr);
+
+	png_uint_32 width, height;
+	int bit_depth, color_type;
+	png_get_IHDR(png_ptr, info_ptr, &width, &height, &bit_depth, &color_type, NULL, NULL, NULL);
+
+	if (bit_depth == 16) {
+		png_set_scale_16(png_ptr);
+		bit_depth = 8;
+	}
+	if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA) {
+		png_set_gray_to_rgb(png_ptr);
+		color_type = (color_type == PNG_COLOR_TYPE_GRAY) ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGB_ALPHA;
+		bit_depth = 8;
+	}
+	if (png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS))
+		png_set_tRNS_to_alpha(png_ptr);
+	if (color_type == PNG_COLOR_TYPE_PALETTE) {
+		png_set_palette_to_rgb(png_ptr);
+		png_set_filler(png_ptr, 0xFF, PNG_FILLER_AFTER);
+	}
+	if (bit_depth < 8)
+		png_set_packing(png_ptr);
+	if (bit_depth == 8 && color_type == PNG_COLOR_TYPE_RGB)
+		png_set_filler(png_ptr, 0xFF, PNG_FILLER_AFTER);
+	png_read_update_info(png_ptr, info_ptr);
+
+	row_ptrs = (png_bytep *)malloc(sizeof(png_bytep) * height);
+	if (row_ptrs == NULL)
+		png_error(png_ptr, "out of memory");
+	texture = vita2d_create_empty_texture(width, height);
+	if (texture == NULL)
+		png_error(png_ptr, "texture allocation failed");
+	unsigned char *texture_data = (unsigned char *)vita2d_texture_get_datap(texture);
+	unsigned int stride = vita2d_texture_get_stride(texture);
+	for (png_uint_32 i = 0; i < height; i++)
+		row_ptrs[i] = (png_bytep)(texture_data + i * stride);
+	png_read_image(png_ptr, row_ptrs);
+
+	png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+	free(row_ptrs);
+	return texture;
+}
+
+static vita2d_texture *lpp_load_PNG_file(const char *path)
+{
+	vita2d_texture *texture = NULL;
+	SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0777);
+	if (fd >= 0) {
+		SceOff size = sceIoLseek(fd, 0, SCE_SEEK_END);
+		if (size > 8 && size < 32 * 1024 * 1024 && sceIoLseek(fd, 0, SCE_SEEK_SET) == 0) {
+			unsigned char *data = (unsigned char *)malloc((size_t)size);
+			if (data != NULL) {
+				if (sceIoRead(fd, data, (SceSize)size) == (int)size)
+					texture = lpp_decode_PNG_mem(data, (size_t)size);
+				free(data);
+			}
+		}
+		sceIoClose(fd);
+	}
+	if (texture == NULL)
+		texture = vita2d_load_PNG_file(path); // original behaviour for anything unusual
+	return texture;
+}
+
 static int imgThread(unsigned int args, void* arg)
 {
 	char* text = asyncImagePath;
@@ -92,8 +205,12 @@ static int imgThread(unsigned int args, void* arg)
 	else if (magic == 0xD8FF)
 		result = vita2d_load_JPEG_file(text);
 	else if (magic == 0x5089)
-		result = vita2d_load_PNG_file(text);
-	else {
+		result = lpp_load_PNG_file(text);
+	else
+		result = NULL;
+	if (result == NULL) {
+		// Unknown format or failed decode: report "no image" instead of a texture
+		// object that wraps NULL (drawing that crashed the app).
 		async_task_num--;
 		asyncResult = 1;
 		sceKernelExitDeleteThread(0);
@@ -327,7 +444,7 @@ static int lua_loadimg(lua_State *L) {
 	else if (magic == 0xD8FF)
 		result = vita2d_load_JPEG_file(text);
 	else if (magic == 0x5089)
-		result = vita2d_load_PNG_file(text);
+		result = lpp_load_PNG_file(text);
 	else
 		return luaL_error(L, "Error loading image (invalid magic).");
 #ifndef SKIP_ERROR_HANDLING

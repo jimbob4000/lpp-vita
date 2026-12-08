@@ -464,10 +464,14 @@ static int lua_getPNGDimensions(lua_State *L) {
 		return 2;
 	}
 	
-	// Read PNG signature (8 bytes)
-	unsigned char signature[8];
-	if (sceIoRead(file, signature, 8) != 8) {
-		sceIoClose(file);
+	// Read the signature and the IHDR chunk start in one call (24 bytes):
+	// signature (8), IHDR length (4), "IHDR" (4), width (4), height (4).
+	// One read instead of four: this runs on the main thread, and every memory card
+	// call can wait behind the cover loader's reads (2026-12-08).
+	unsigned char hdr[24];
+	int got = sceIoRead(file, hdr, sizeof(hdr));
+	sceIoClose(file);
+	if (got < 8) {
 		lua_pushnil(L);
 		lua_pushstring(L, "File too short");
 		return 2;
@@ -475,58 +479,35 @@ static int lua_getPNGDimensions(lua_State *L) {
 	
 	// Check PNG signature: 89 50 4E 47 0D 0A 1A 0A
 	const unsigned char png_sig[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
-	if (memcmp(signature, png_sig, 8) != 0) {
-		sceIoClose(file);
+	if (memcmp(hdr, png_sig, 8) != 0) {
 		lua_pushnil(L);
 		lua_pushstring(L, "Not a valid PNG file");
 		return 2;
 	}
-	
-	// Read IHDR chunk length (4 bytes, big-endian)
-	unsigned char length_bytes[4];
-	if (sceIoRead(file, length_bytes, 4) != 4) {
-		sceIoClose(file);
+	if (got < 12) {
 		lua_pushnil(L);
 		lua_pushstring(L, "Invalid PNG header");
 		return 2;
 	}
-	
-	// Read chunk type (4 bytes) - should be "IHDR"
-	char chunk_type[4];
-	if (sceIoRead(file, chunk_type, 4) != 4 || memcmp(chunk_type, "IHDR", 4) != 0) {
-		sceIoClose(file);
+	if (got < 16 || memcmp(hdr + 12, "IHDR", 4) != 0) {
 		lua_pushnil(L);
 		lua_pushstring(L, "IHDR chunk not found");
 		return 2;
 	}
-	
-	// Read width (4 bytes, big-endian)
-	unsigned char width_bytes[4];
-	if (sceIoRead(file, width_bytes, 4) != 4) {
-		sceIoClose(file);
+	if (got < 20) {
 		lua_pushnil(L);
 		lua_pushstring(L, "Could not read width");
 		return 2;
 	}
-	
-	// Convert big-endian bytes to uint32_t
-	uint32_t width = (width_bytes[0] << 24) | (width_bytes[1] << 16) | 
-					 (width_bytes[2] << 8) | width_bytes[3];
-	
-	// Read height (4 bytes, big-endian)
-	unsigned char height_bytes[4];
-	if (sceIoRead(file, height_bytes, 4) != 4) {
-		sceIoClose(file);
+	if (got < 24) {
 		lua_pushnil(L);
 		lua_pushstring(L, "Could not read height");
 		return 2;
 	}
 	
 	// Convert big-endian bytes to uint32_t
-	uint32_t height = (height_bytes[0] << 24) | (height_bytes[1] << 16) | 
-					  (height_bytes[2] << 8) | height_bytes[3];
-	
-	sceIoClose(file);
+	uint32_t width = (hdr[16] << 24) | (hdr[17] << 16) | (hdr[18] << 8) | hdr[19];
+	uint32_t height = (hdr[20] << 24) | (hdr[21] << 16) | (hdr[22] << 8) | hdr[23];
 	
 	// Return width and height
 	lua_pushinteger(L, width);
