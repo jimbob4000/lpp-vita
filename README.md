@@ -12,6 +12,8 @@ The purpose of the fork is to extend functionality for [RetroFlow Launcher](http
 ### Changes
 For the most part changes have been sandboxed into the 'luaExtended.cpp' file so other functions are untouched and can be updated to match the main Lua Player Plus Vita repo.
 
+The new functions and behaviour changes are documented in [docs/RetroFlow-Extensions.md](docs/RetroFlow-Extensions.md).
+
 Example uses of new functions can be found in version 8+ of [RetroFlow Launcher](https://github.com/jimbob4000/RetroFlow-Launcher).
 
 An additional library file has been added for copyicons. See my fork of [copyicons](https://github.com/jimbob4000/copyicons) for more information. Crecdit to cy33hc for the original copyicons.  
