@@ -3,7 +3,8 @@
 This fork adds Lua functions and a few behaviour changes to
 [Lua Player Plus Vita](https://github.com/Rinnegatamante/lpp-vita) for
 [RetroFlow Launcher](https://github.com/jimbob4000/RetroFlow-Launcher). Everything else works as
-described in the [official documentation](https://rinnegatamante.github.io/lpp-vita/).
+described in the [official documentation](https://rinnegatamante.github.io/lpp-vita/), and the
+functions below follow the same layout.
 
 - [Checking for a feature](#checking-for-a-feature)
 - [Extended module](#extended-module)
@@ -31,19 +32,18 @@ end
 ## Extended module
 
 The `Extended` table is created before `index.lua` runs. Functions that check their argument
-count raise a Lua error on a wrong count (unless the eboot is built with
-`-DSKIP_ERROR_HANDLING`). RetroFlow calls the ones that read game files through `pcall`.
+count raise a Lua error on a wrong count, unless the eboot is built with `-DSKIP_ERROR_HANDLING`.
+RetroFlow calls the ones that read game files through `pcall`.
 
-### Extended.extractSfoPSPX(path)
+### Extended.extractSfoPSPX()
 
-Reads the `PARAM.SFO` of a PSP or PS1 game without extracting any files.
+```
+table Extended.extractSfoPSPX(string filename)
+```
 
-- **path**: a `.iso`, a compressed ISO (CSO, ZSO or DAX, detected from the file header) or an
-  `EBOOT.PBP` (detected by the `.pbp` extension).
-- **Returns**: a table, or `nil` if the file isn't supported or has no SFO. Each key is present
-  only if the SFO has a value for it: `TITLE`, `CATEGORY`, `DISC_ID`, `DISC_VERSION`, `REGION`,
-  `PSP_SYSTEM_VER`.
+Read the `PARAM.SFO` of a PSP or PS1 game without extracting any files.
 
+**Usage example:**
 ```lua
 local ok, sfo = pcall(Extended.extractSfoPSPX, "ux0:pspemu/ISO/game.iso")
 if ok and sfo then
@@ -51,36 +51,53 @@ if ok and sfo then
 end
 ```
 
-RetroFlow uses it to name and identify PSP and PS1 games during a scan.
+**Parameters**
 
-### Extended.pspGetPic1(path, dest_path)
+| Parameter | Description |
+|---|---|
+| filename | A `.iso`, a compressed ISO (CSO, ZSO or DAX, detected from the file header) or an `EBOOT.PBP` (detected by the `.pbp` extension). |
 
-Extracts `PIC1.PNG` (the background image) from a PSP game.
+**Returns** A table with the keys `TITLE`, `CATEGORY`, `DISC_ID`, `DISC_VERSION`, `REGION` and
+`PSP_SYSTEM_VER`, or `nil` if the file isn't supported or has no SFO. A key is only present if
+the SFO has a value for it.
 
-- **path**: a `.iso` or a compressed ISO (CSO, ZSO or DAX). `EBOOT.PBP` isn't supported.
-- **dest_path**: where to write the PNG. Missing parent folders are created.
-- **Returns**: `true` if the file was written, otherwise `false`.
+*Used in RetroFlow* to name and identify PSP and PS1 games during a scan.
 
+### Extended.pspGetPic1()
+
+```
+bool Extended.pspGetPic1(string filename, string dest)
+```
+
+Extract `PIC1.PNG` (the background image) from a PSP game.
+
+**Usage example:**
 ```lua
 if Extended.pspGetPic1(game_path, "ux0:data/MyApp/pic1.png") then
-    local bg = Graphics.loadImage("ux0:data/MyApp/pic1.png")
+    bg = Graphics.loadImage("ux0:data/MyApp/pic1.png")
 end
 ```
 
-RetroFlow uses it for PSP game backgrounds.
+**Parameters**
 
-### Extended.crc32(data [, previous_crc [, as_hex]])
+| Parameter | Description |
+|---|---|
+| filename | A `.iso` or a compressed ISO (CSO, ZSO or DAX). `EBOOT.PBP` isn't supported. |
+| dest | Where to write the PNG. Missing parent folders are created. |
 
-Standard CRC-32 (the polynomial used by zlib and PNG) of a Lua string.
+**Returns** `true` if the file was written, otherwise `false`.
 
-- **data**: the string to checksum.
-- **previous_crc** (optional): the result of an earlier call, to checksum a file in pieces.
-- **as_hex** (optional): `true` returns an 8-character lowercase hex string instead of a number.
-- **Returns**: the CRC as an integer, or as a hex string.
+*Used in RetroFlow* for PSP game backgrounds.
 
-Lua integers are 32-bit signed on the Vita, so the integer can be negative. Use
-`crc % 0x100000000` before formatting it:
+### Extended.crc32()
 
+```
+int Extended.crc32(string data, int previous_crc, bool as_hex)
+```
+
+Calculate the standard CRC-32 (the polynomial used by zlib and PNG) of a string.
+
+**Usage example:**
 ```lua
 local crc = 0
 local f = io.open(path, "rb")
@@ -93,28 +110,53 @@ f:close()
 local hex = string.format("%08x", crc % 0x100000000)
 ```
 
-RetroFlow uses it to identify ROMs, including files inside `.zip` archives.
+**Parameters**
 
-### Extended.crc32File(path)
+| Parameter | Description |
+|---|---|
+| data | The string to checksum. |
+| previous_crc | The result of an earlier call, to checksum data in pieces **(optional)**. |
+| as_hex | `true` returns an 8-character lowercase hex string instead of a number **(optional)**. |
 
-CRC-32 of a whole file, read in 4 KB pieces in C.
+**Returns** The CRC as an integer, or as a hex string if `as_hex` is `true`.
 
-- **Returns**: an 8-character lowercase hex string, or `nil, "Error opening file"`.
+Lua integers are 32-bit and signed on the Vita, so the integer can be negative. Use
+`crc % 0x100000000` before formatting it, as in the example.
 
+*Used in RetroFlow* to identify ROMs, including files inside `.zip` archives.
+
+### Extended.crc32File()
+
+```
+string Extended.crc32File(string filename)
+```
+
+Calculate the CRC-32 of a whole file. The file is read in 4 KB pieces in C.
+
+**Usage example:**
 ```lua
 local crc = Extended.crc32File("ux0:app/PSPEMUCFW/sce_module/adrenaline_user.suprx")
 ```
 
-RetroFlow uses it to check which Adrenaline modules are installed.
+**Parameters**
 
-### Extended.archiveGetContents(path)
+| Parameter | Description |
+|---|---|
+| filename | The file to checksum. |
 
-Lists the entries of a `.zip` file.
+**Returns** An 8-character lowercase hex string, or `nil, "Error opening file"`.
 
-- **path**: a file ending in `.zip` (any case). Other archive types aren't supported.
-- **Returns**: an array of entry names, including folders, in the order they're stored. Returns
-  `nil` for other extensions or a zip that can't be opened.
+*Used in RetroFlow* to check which Adrenaline modules are installed.
 
+### Extended.archiveGetContents()
+
+```
+table Extended.archiveGetContents(string filename)
+```
+
+List the entries of a `.zip` file.
+
+**Usage example:**
 ```lua
 local names = Extended.archiveGetContents("ux0:data/RetroFlow/ROMS/game.zip")
 if names and #names == 1 then
@@ -122,55 +164,102 @@ if names and #names == 1 then
 end
 ```
 
-RetroFlow uses it to look inside zipped ROMs.
+**Parameters**
 
-### Extended.getPNGDimensions(path)
+| Parameter | Description |
+|---|---|
+| filename | A file ending in `.zip` (any case). Other archive types aren't supported. |
 
-Reads a PNG's width and height from its header, without loading the image.
+**Returns** An array of entry names, including folders, in the order they're stored. `nil` for
+other extensions or a zip that can't be opened.
 
-- **Returns**: `width, height`, or `nil, message` if the file can't be opened or isn't a PNG.
-- It reads only the first 24 bytes of the file in a single read.
+*Used in RetroFlow* to look inside zipped ROMs.
 
+### Extended.getPNGDimensions()
+
+```
+int, int Extended.getPNGDimensions(string filename)
+```
+
+Read a PNG's width and height from its header, without loading the image. Only the first 24
+bytes are read, in a single read.
+
+**Usage example:**
 ```lua
-local w, h = Extended.getPNGDimensions(cover_path)
+local w, h = Extended.getPNGDimensions("ux0:data/cover.png")
 if w then
-    local scale = 128 / h
+    print(w .. " x " .. h)
 end
 ```
 
-RetroFlow uses it to size covers of mixed shapes in the flat view.
+**Parameters**
 
-### Extended.executeUriNPXS(uri)
+| Parameter | Description |
+|---|---|
+| filename | The PNG file. |
 
-Opens a URI with `sceAppMgrLaunchAppByUri` (flag `0x40000`), the way system apps are opened.
+**Returns** `width, height`, or `nil, message` if the file can't be opened or isn't a PNG.
 
-- **Returns**: nothing.
+*Used in RetroFlow* to size covers of mixed shapes in the flat view.
 
+### Extended.executeUriNPXS()
+
+```
+void Extended.executeUriNPXS(string uri)
+```
+
+Open a URI with `sceAppMgrLaunchAppByUri` (flag `0x40000`), the way system apps are opened.
+
+**Usage example:**
 ```lua
 Extended.executeUriNPXS("psgm:play?titleid=PCSE00023")
 ```
 
-RetroFlow uses it to launch Vita games.
+**Parameters**
 
-### Extended.loadFontIntoMemory(path)
+| Parameter | Description |
+|---|---|
+| uri | The URI to open. |
 
-Reads a font file into memory once.
+*Used in RetroFlow* to launch Vita games.
 
-- **Returns**: a font buffer handle, for use with `Extended.loadFontFromMemory`. Raises an error
-  if the file can't be read.
-- The buffer is never freed, because fonts made from it keep using it. Load each font file
-  once and reuse the buffer.
+### Extended.loadFontIntoMemory()
 
-### Extended.loadFontFromMemory(font_buffer)
+```
+int Extended.loadFontIntoMemory(string filename)
+```
 
-Creates a font from a buffer made by `Extended.loadFontIntoMemory`. It works like a font from
+Read a font file into memory once, so several fonts can be made from it with
+`Extended.loadFontFromMemory`.
+
+**Usage example:**
+```lua
+font_buffer = Extended.loadFontIntoMemory("app0:/DATA/font.woff")
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| filename | The font file. |
+
+**Returns** A font buffer handle. Raises an error if the file can't be read.
+
+The buffer is never freed, because fonts made from it keep using it. Load each font file once and
+reuse the buffer.
+
+*Used in RetroFlow* in `index.lua` and `addons/recovery.lua`.
+
+### Extended.loadFontFromMemory()
+
+```
+int Extended.loadFontFromMemory(int font_buffer)
+```
+
+Create a font from a buffer made by `Extended.loadFontIntoMemory`. It works like a font from
 `Font.load`, with all the `Font` functions.
 
-- **Returns**: a font handle, with a starting size of 16. Raises an error if the buffer isn't a
-  font buffer or the font can't be loaded.
-
-Use it to create several fonts from one file without reading the file again:
-
+**Usage example:**
 ```lua
 local buffer = Extended.loadFontIntoMemory("app0:/DATA/font.woff")
 fnt20 = Extended.loadFontFromMemory(buffer)
@@ -179,25 +268,29 @@ Font.setPixelSizes(fnt20, 20)
 Font.setPixelSizes(fnt25, 25)
 ```
 
-RetroFlow loads all of its font sizes this way, in `index.lua` and `addons/recovery.lua`.
+**Parameters**
 
-### Extended.copyIconToAppmeta(app_path) and Extended.copyPicToAppmeta(app_path)
+| Parameter | Description |
+|---|---|
+| font_buffer | A buffer from `Extended.loadFontIntoMemory`. |
 
-Copy an installed app's `sce_sys/icon0.png` or `sce_sys/pic0.png` to
-`ur0:appmeta/<TITLEID>/`, where the system keeps them. These come from
-[copyicons](https://github.com/jimbob4000/copyicons), a fork of cy33hc's
-[copyicons](https://github.com/cy33hc/copyicons) built as a library for this repo
+**Returns** A font handle, with a starting size of 16. Raises an error if the buffer isn't a font
+buffer or the font can't be loaded.
+
+*Used in RetroFlow* to make all of its font sizes from one file.
+
+### Extended.copyIconToAppmeta()
+
+```
+bool Extended.copyIconToAppmeta(string app_path)
+```
+
+Copy an installed app's `sce_sys/icon0.png` to `ur0:appmeta/<TITLEID>/icon0.png`, where the
+system keeps app icons. This uses [copyicons](https://github.com/jimbob4000/copyicons), a fork
+of cy33hc's [copyicons](https://github.com/cy33hc/copyicons) built as a library for this repo
 (`libs/libcopyicons.a`).
 
-- **app_path**: the app's folder, for example `"ux0:/app/PCSE00023"`. The last part must be the
-  title ID (at most 9 characters).
-- **Returns**: `true` if the image was copied or already exists in `ur0:appmeta`, otherwise
-  `false` (for example, if the app has no such image).
-- Before copying, the library tries to mount the app's `sce_pfs` through
-  `shellUserMountById`. That function is provided by VitaShell's kernel module, so this repo
-  links a stub (`source/include/extended/copyicons_compat.c`) that always fails. The copy then
-  goes ahead without the mount.
-
+**Usage example:**
 ```lua
 if not System.doesFileExist("ur0:/appmeta/" .. titleid .. "/icon0.png") then
     if Extended.copyIconToAppmeta("ux0:/app/" .. titleid) then
@@ -206,68 +299,173 @@ if not System.doesFileExist("ur0:/appmeta/" .. titleid .. "/icon0.png") then
 end
 ```
 
-RetroFlow uses them when an app has no icon or background in `ur0:appmeta`.
+**Parameters**
 
-### Extended.cropImage(image, x, y, width, height)
+| Parameter | Description |
+|---|---|
+| app_path | The app's folder, for example `"ux0:/app/PCSE00023"`. The last part must be the title ID (at most 9 characters). |
 
-Creates a new image from a rectangle of an existing image.
+**Returns** `true` if the image was copied or is already in `ur0:appmeta`, otherwise `false` (for
+example, if the app has no `icon0.png`).
 
-- **image**: an image from `Graphics.loadImage` or similar, in the default 32-bit RGBA format.
-- **x, y, width, height**: the rectangle, in pixels. It must lie inside the image, otherwise an
-  error is raised.
-- **Returns**: a new image. Free it with `Graphics.freeImage` when done. The source image is
-  unchanged and still needs freeing separately.
+Before copying, the library tries to mount the app's `sce_pfs` through `shellUserMountById`.
+That function comes from VitaShell's kernel module, so this repo links a stub
+(`source/include/extended/copyicons_compat.c`) that always fails, and the copy goes ahead without
+the mount.
 
+*Used in RetroFlow* when an app has no icon in `ur0:appmeta`.
+
+### Extended.copyPicToAppmeta()
+
+```
+bool Extended.copyPicToAppmeta(string app_path)
+```
+
+Copy an installed app's `sce_sys/pic0.png` to `ur0:appmeta/<TITLEID>/pic0.png`. It works the
+same way as `Extended.copyIconToAppmeta`, including the notes above.
+
+**Usage example:**
 ```lua
-local full = Graphics.loadImage(cart_path)
+local ok, copied = pcall(Extended.copyPicToAppmeta, "ux0:/app/" .. titleid)
+if ok and copied then
+    bg = Graphics.loadImage("ur0:/appmeta/" .. titleid .. "/pic0.png")
+end
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| app_path | The app's folder, for example `"ux0:/app/PCSE00023"`. |
+
+**Returns** `true` if the image was copied or is already in `ur0:appmeta`, otherwise `false`.
+
+*Used in RetroFlow* for Vita game and homebrew backgrounds.
+
+### Extended.cropImage()
+
+```
+int Extended.cropImage(int image, int x, int y, int width, int height)
+```
+
+Create a new image from a rectangle of an existing image.
+
+**Usage example:**
+```lua
+local full = Graphics.loadImage("ux0:data/cart.png")
 local label = Extended.cropImage(full, 16, 24, 128, 128)
 Graphics.freeImage(full)
 ```
 
-RetroFlow uses it to cut the label out of PICO-8 cartridges as a background.
+**Parameters**
 
-### Extended.installAppWithRif(app_path, rif_path)
+| Parameter | Description |
+|---|---|
+| image | An image from `Graphics.loadImage` or similar, in the default 32-bit RGBA format. |
+| x | Left edge of the rectangle, in pixels. |
+| y | Top edge of the rectangle, in pixels. |
+| width | Width of the rectangle. |
+| height | Height of the rectangle. |
 
-Not used by RetroFlow, and not a complete install.
+**Returns** A new image. Free it with `Graphics.freeImage` when done. The source image is
+unchanged and still needs freeing separately. Raises an error if the rectangle isn't inside the
+image.
 
-- It copies `rif_path` to `ux0:license/<file name>` and **returns `0` without installing
-  anything**. `app_path` isn't used.
+*Used in RetroFlow* to cut the label out of PICO-8 cartridges as a background.
 
-### Extended.installAppWithRifHead(app_path, rif_path)
+### Extended.installAppWithRif()
 
-Not used by RetroFlow.
+```
+int Extended.installAppWithRif(string app_path, string rif_path)
+```
 
-- It copies `rif_path` to `ux0:license/<file name>`, then calls `sceAppMgrLoadExec(app_path)`.
-- **Returns**: the result of `sceAppMgrLoadExec`.
+Copy a license file to `ux0:license/<file name>`. Despite the name, **it doesn't install
+anything**, and `app_path` isn't used. Not used by RetroFlow.
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| app_path | Not used. |
+| rif_path | The `.rif` license file to copy. |
+
+**Returns** Always `0`.
+
+### Extended.installAppWithRifHead()
+
+```
+int Extended.installAppWithRifHead(string app_path, string rif_path)
+```
+
+Copy a license file to `ux0:license/<file name>`, then call `sceAppMgrLoadExec(app_path)`. Not
+used by RetroFlow.
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| app_path | Passed to `sceAppMgrLoadExec`. |
+| rif_path | The `.rif` license file to copy. |
+
+**Returns** The result of `sceAppMgrLoadExec`.
 
 ---
 
 ## System
 
-### System.installVpk(path)
+### System.installVpk()
 
-Extracts a `.vpk` and installs it with the promoter, then waits until it finishes.
+```
+bool System.installVpk(string filename)
+```
 
-- **Returns**: `true`, or `false, message` if extraction fails or unsafe mode is off.
+Extract a `.vpk` and install it with the promoter. It waits until the install finishes.
+
+**Usage example:**
+```lua
+local ok, err = System.installVpk("app0:payloads/RetroFlow Adrenaline Launcher.vpk")
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| filename | The `.vpk` file. |
+
+**Returns** `true`, or `false, message` if extraction fails or unsafe mode is off.
+
+Notes:
 - Requires unsafe mode.
 - It extracts to `ux0:data/temp/RetroFlow/install/app`, deleting that folder first. The folder
   name is fixed, even for other apps.
 - Extraction happens before the unsafe mode check, so without unsafe mode the files are still
   extracted before it returns `false`.
 
-```lua
-local ok, err = System.installVpk("app0:payloads/RetroFlow Adrenaline Launcher.vpk")
+*Used in RetroFlow* to install its Adrenaline launcher app.
+
+### System.recursiveDelete()
+
+```
+void System.recursiveDelete(string path)
 ```
 
-RetroFlow uses it to install its Adrenaline launcher app.
+Delete a folder and everything in it. Not used by RetroFlow.
 
-### System.recursiveDelete(path)
+**Usage example:**
+```lua
+System.recursiveDelete("ux0:data/MyApp/temp")
+```
 
-Deletes a folder and everything in it. Not used by RetroFlow.
+**Parameters**
 
+| Parameter | Description |
+|---|---|
+| path | The folder to delete. |
+
+Notes:
 - Requires unsafe mode; raises an error otherwise.
-- **Returns**: nothing. Paths inside the folder are limited to 511 characters; longer ones are
-  cut short and those files aren't deleted.
+- Paths inside the folder are limited to 511 characters. Longer ones are cut short, and those
+  files aren't deleted.
 
 ---
 
@@ -280,48 +478,75 @@ An effect is decoded once into memory. Playing it then needs no file access and 
 start-up. All effects share one audio port, which stays open and plays silence when idle. This
 avoids the pops a new port caused on every click.
 
-### Sound.openEffect(path)
+### Sound.openEffect()
 
-- **path**: any format `Sound.open` supports. It's decoded to 48 kHz mono, capped at 5 seconds.
-  Trailing silence is trimmed.
-- **Returns**: an effect id. Opening the same path again returns the same id, even after the
-  script restarts.
-- At most 8 different effects. Raises an error if there are too many or the file can't be
-  decoded.
-- Effects are never freed.
+```
+int Sound.openEffect(string filename)
+```
 
-### Sound.playEffect(id)
+Load a short sound effect into memory.
 
-- Plays the effect without waiting. Up to 4 can overlap; a fifth replaces the oldest. Requests
-  beyond 16 waiting at once are dropped.
-- Plays at full volume (0 dB). Effects can't be stopped or looped.
-- **Returns**: nothing. An unknown id is ignored.
-
+**Usage example:**
 ```lua
 if Sound.openEffect then
-    local ok, click_fx = pcall(Sound.openEffect, "app0:/DATA/click2.ogg")
-    if ok then
-        Sound.playEffect(click_fx)
-    end
+    local ok, click_fx = pcall(Sound.openEffect, "app0:/DATA/click.ogg")
 end
 ```
 
-RetroFlow plays its click sound this way when the eboot has it, and uses `Sound.play`
-otherwise.
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| filename | Any format `Sound.open` supports. It's decoded to 48 kHz mono, capped at 5 seconds, with trailing silence trimmed. |
+
+**Returns** An effect id. Opening the same file again returns the same id, even after the script
+restarts. Raises an error if the file can't be decoded or 8 effects are already loaded.
+
+Effects are never freed.
+
+*Used in RetroFlow* for the click sound, when the eboot has it.
+
+### Sound.playEffect()
+
+```
+void Sound.playEffect(int id)
+```
+
+Play a sound effect without waiting for it to finish.
+
+**Usage example:**
+```lua
+Sound.playEffect(click_fx)
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| id | An effect id from `Sound.openEffect`. An unknown id is ignored. |
+
+Notes:
+- Up to 4 effects can play at once; a fifth replaces the oldest. Requests beyond 16 waiting at
+  once are dropped.
+- Effects play at full volume (0 dB) and can't be stopped or looped.
+
+*Used in RetroFlow* for the click sound. With an older eboot, RetroFlow uses `Sound.play`
+instead.
 
 ---
 
 ## Database
 
-### Database.execQueryExtended(db, query)
+### Database.execQueryExtended()
 
-Runs an SQL query and returns its rows, like `Database.execQuery`.
+```
+table Database.execQueryExtended(int db, string query)
+```
 
-- **Returns**: an array of rows. Each row is a table of column name to value; values are strings,
-  or `nil` for SQL `NULL`. Raises an error with SQLite's message if the query fails.
-- The result is the same as `Database.execQuery`. The only difference is that the argument
-  count is checked even in builds with `-DSKIP_ERROR_HANDLING`.
+Run an SQL query and return its rows. The result is the same as `Database.execQuery`; the only
+difference is that the argument count is checked even in builds with `-DSKIP_ERROR_HANDLING`.
 
+**Usage example:**
 ```lua
 local db = Database.open("ur0:shell/db/app.db")
 local rows = Database.execQueryExtended(db,
@@ -332,7 +557,17 @@ for _, row in ipairs(rows) do
 end
 ```
 
-RetroFlow uses it to find installed Vita games in the system app database.
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| db | A database from `Database.open`. |
+| query | The SQL query. |
+
+**Returns** An array of rows. Each row is a table of column name to value; values are strings,
+or `nil` for SQL `NULL`. Raises an error with SQLite's message if the query fails.
+
+*Used in RetroFlow* to find installed Vita games in the system app database.
 
 ---
 
@@ -378,10 +613,12 @@ end
 ### Paths passed to Graphics.loadImageAsync
 
 This is upstream behaviour, but easy to miss: the path is used as a `printf` format string, so a
-`%` in a file name must be doubled.
+`%` in a file name must be doubled. `gsub` returns two values, so store the result first;
+passing it straight to `Graphics.loadImageAsync` gives it two arguments and raises an error.
 
 ```lua
-Graphics.loadImageAsync(path:gsub("%%", "%%%%"))
+local escaped = path:gsub("%%", "%%%%")
+Graphics.loadImageAsync(escaped)
 ```
 
 ### Start-up
@@ -434,7 +671,8 @@ function Threads.update()
     end
     if #Queue > 0 then                                -- start the next load straight away
         Task = table.remove(Queue, 1)
-        Graphics.loadImageAsync(Task.Path:gsub("%%", "%%%%"))
+        local escaped = Task.Path:gsub("%%", "%%%%")
+        Graphics.loadImageAsync(escaped)
     end
 end
 ```
