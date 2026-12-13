@@ -227,6 +227,7 @@ static int audioThread(unsigned int args, void* arg) {
 				mus = NULL;
 			}else{
 				mus->handle = open_audio_file(mus->filepath);
+				__sync_synchronize(); // handle is set before the block is released
 				mus->audioThread = 0xFF;
 			}
 			availThreads[id] = true;
@@ -248,6 +249,7 @@ static int audioThread(unsigned int args, void* arg) {
 				mus = NULL;
 			}else{
 				mus->handle = open_audio_file(mus->filepath);
+				__sync_synchronize(); // handle is set before the block is released
 				mus->audioThread = 0xFF;
 			}
 			availThreads[id] = true;
@@ -338,15 +340,17 @@ static int audioThread(unsigned int args, void* arg) {
 			} else {
 				// Check if we finished a non-looping audio playback
 				if ((!mus->loop) && audio_decoder[id]->IsFinished()) {
-					// Releasing the audio file
+					// Releasing the audio file and buffers
 					audio_decoder[id].reset();
-					if (mus->tempBlock) {
-						free(mus->audiobuf);
-						free(mus->audiobuf2);
+					free(mus->audiobuf);
+					free(mus->audiobuf2);
+					if (mus->tempBlock || mus->closeTrigger) { // closeTrigger: Sound.close came as it finished
 						free(mus);
 						mus = NULL;
 					} else {
+						mus->audiobuf = mus->audiobuf2 = mus->cur_audiobuf = NULL;
 						mus->handle = open_audio_file(mus->filepath);
+						__sync_synchronize(); // handle is set before the block is released
 						mus->audioThread = 0xFF;
 					}
 					availThreads[id] = true;
@@ -434,6 +438,14 @@ static int lua_closesong(lua_State *L) {
 		return luaL_error(L, "wrong number of arguments");
 #endif
 	DecodedMusic *mus = (DecodedMusic*)luaL_checkinteger(L, 1);
+	if (mus->audioThread == 0xFF) {
+		// Not in an audio thread (never played, or finished playing): no thread will free it
+		__sync_synchronize();
+		if (mus->handle)
+			fclose(mus->handle);
+		free(mus);
+		return 0;
+	}
 	mus->closeTrigger = true;
 	mus->pauseTrigger = true;
 	return 0;
@@ -766,6 +778,9 @@ static int lua_play(lua_State *L) {
 	mus->isPlaying = true;
 	mus->volume = 32767;
 	mus->position = (mus->seekRequest >= 0) ? mus->seekRequest : 0;
+	
+	// Marks it as handed to a thread, so Sound.close leaves freeing it to that thread
+	mus->audioThread = 0xFE;
 	
 	// Waiting till track slot is free
 	sceKernelWaitSema(NewTrack_Mutex, 1, NULL);

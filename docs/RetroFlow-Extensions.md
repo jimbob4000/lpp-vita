@@ -779,6 +779,24 @@ Graphics.loadImageAsync(escaped)
 default. Decoders read in small pieces, and each piece was a separate memory card read. Seeking in
 MP3s became practical: most jumps take under 50 ms. Each song handle that's open uses 64 KB more memory.
 
+### Sound.close frees finished songs
+
+Upstream, `Sound.close` only frees a song while it is playing. A song that finished playing, or
+was never played, stayed in memory with its file open. Now `Sound.close` frees it in every case,
+and a finished song's audio buffers are freed as soon as it ends.
+
+Close each song once. A second `Sound.close` on the same handle, or any other call on a closed
+handle, now uses freed memory and can crash. Upstream that was harmless only because nothing was
+freed.
+
+```lua
+local song = Sound.open("ux0:/data/MyApp/music/track1.ogg")
+Sound.play(song, false)
+-- ... later, whether or not it has finished:
+Sound.close(song)
+song = nil
+```
+
 ### Start-up
 
 - The `Extended` table is created before `index.lua` runs.
