@@ -558,17 +558,20 @@ can take up to about 300 ms, because mpg123 has to step through the frames in be
 **Usage example** (a progress bar and seek controls):
 ```lua
 Sound.init()
-local song = Sound.open("ux0:/data/MyApp/music/track.ogg")
+local song = Sound.open("ux0:/data/MyApp/music/track.ogg") -- or an .mp3
 Sound.play(song, false)
+local oldpad = Controls.read()
 
 while true do
     local pad = Controls.read()
     local t = Sound.getTime(song)
     local len = Sound.getLength(song)
 
-    if Controls.check(pad, SCE_CTRL_RIGHT) and t then
+    -- Only on a new press: holding the button would jump on every frame
+    if Controls.check(pad, SCE_CTRL_RIGHT) and not Controls.check(oldpad, SCE_CTRL_RIGHT) and t then
         Sound.jumpToTime(song, t + 10)
     end
+    oldpad = pad
 
     Graphics.initBlend()
     Screen.clear()
