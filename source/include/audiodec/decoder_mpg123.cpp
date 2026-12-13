@@ -186,6 +186,46 @@ bool Mpg123Decoder::SetFormat(int freq, AudioDecoder::Format fmt, int channels) 
 	return err == MPG123_OK;
 }
 
+// Positions are in output samples, so they use the output rate (48000 when mpg123 resamples)
+static long output_rate(mpg123_handle* mh) {
+	long rate = 0;
+	int ch, enc;
+	if (mpg123_getformat(mh, &rate, &ch, &enc) != MPG123_OK)
+		return 0;
+	return rate;
+}
+
+double Mpg123Decoder::GetTime() const {
+	long rate = output_rate(handle.get());
+	off_t pos = mpg123_tell(handle.get());
+	if (rate <= 0 || pos < 0)
+		return -1;
+	return (double)pos / rate;
+}
+
+double Mpg123Decoder::GetLength() const {
+	long rate = output_rate(handle.get());
+	off_t len = mpg123_length(handle.get());
+	if (rate <= 0 || len <= 0)
+		return -1;
+	return (double)len / rate;
+}
+
+bool Mpg123Decoder::SeekTime(double seconds) {
+	long rate = output_rate(handle.get());
+	if (rate <= 0)
+		return false;
+	if (seconds < 0)
+		seconds = 0;
+	// No clamp here: mpg123_length can be an estimate for VBR files. Sound.jumpToTime
+	// already limits the target to the exact length found when the file was opened.
+	off_t target = (off_t)(seconds * rate);
+	if (mpg123_seek(handle.get(), target, SEEK_SET) < 0)
+		return false;
+	finished = false;
+	return true;
+}
+
 bool Mpg123Decoder::IsMp3(FILE* stream) {
 	Mpg123Decoder decoder;
 	// Prevent stream handle destruction

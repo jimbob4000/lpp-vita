@@ -35,6 +35,7 @@
 #include <mpg123.h>
 #include "include/luaplayer.h"
 #include "include/audiodec/audio_decoder.h"
+#include "include/audiodec/decoder_mpg123.h"
 #define stringify(str) #str
 #define VariableRegister(lua, value) do { lua_pushinteger(lua, value); lua_setglobal (lua, stringify(value)); } while(0)
 
@@ -53,6 +54,33 @@ static volatile bool mustExit = false;
 static uint8_t ids[] = {0, 1, 2, 3, 4, 5, 6 ,7}; // Change this if you edit AUDIO_CHANNELS macro
 
 extern void replace_header_handle(mpg123_handle *handle);
+
+// Decoders read in small pieces (an MP3 frame is a few hundred bytes). A large buffer
+// turns those into few memory card reads, which makes opening and seeking much faster.
+#define AUDIO_FILE_BUFFER (64 * 1024)
+static FILE *open_audio_file(const char *path) {
+	FILE *f = fopen(path, "rb");
+	if (f)
+		setvbuf(f, NULL, _IOFBF, AUDIO_FILE_BUFFER);
+	return f;
+}
+
+// Copies an ID3v2 text field (UTF-8 from mpg123); the field may be missing
+static void copy_id3v2(char *dst, size_t size, mpg123_string *src) {
+	if (src && src->p && src->fill > 0) {
+		strncpy(dst, src->p, size - 1);
+		dst[size - 1] = 0;
+	}
+}
+
+// Copies an ID3v1 field: fixed width, not always NUL-terminated, padded with spaces
+static void copy_id3v1(char *dst, const char *src, size_t width) {
+	size_t n = strnlen(src, width);
+	while (n > 0 && (src[n - 1] == ' ' || src[n - 1] == 0))
+		n--;
+	memcpy(dst, src, n);
+	dst[n] = 0;
+}
 void luaSoundFx_init(lua_State *L);
 
 // Audio thread code
@@ -106,7 +134,7 @@ static int audioThread(unsigned int args, void* arg) {
 				free(mus);
 				mus = NULL;
 			}else{
-				mus->handle = fopen(mus->filepath,"rb");
+				mus->handle = open_audio_file(mus->filepath);
 				mus->audioThread = 0xFF;
 			}
 			availThreads[id] = true;
@@ -127,7 +155,7 @@ static int audioThread(unsigned int args, void* arg) {
 				free(mus);
 				mus = NULL;
 			}else{
-				mus->handle = fopen(mus->filepath,"rb");
+				mus->handle = open_audio_file(mus->filepath);
 				mus->audioThread = 0xFF;
 			}
 			availThreads[id] = true;
@@ -136,7 +164,9 @@ static int audioThread(unsigned int args, void* arg) {
 		
 		sceAudioOutSetConfig(ch, -1, -1, (SceAudioOutMode)(chns-1));
 		
-		mus->length = audio_decoder[id]->GetLength();
+		// Keep an exact length measured by Sound.open; the decoder's may be an estimate
+		if (mus->length < 0)
+			mus->length = audio_decoder[id]->GetLength();
 		mus->position = audio_decoder[id]->GetTime();
 		
 		// Initializing audio buffers
@@ -205,7 +235,8 @@ static int audioThread(unsigned int args, void* arg) {
 				if (mus->cur_audiobuf == mus->audiobuf) mus->cur_audiobuf = mus->audiobuf2;
 				else mus->cur_audiobuf = mus->audiobuf;
 				audio_decoder[id]->Decode(mus->cur_audiobuf, (chns > 1) ? BUFSIZE : BUFSIZE_MONO);
-				mus->position = audio_decoder[id]->GetTime();
+				if (mus->seekRequest < 0)
+					mus->position = audio_decoder[id]->GetTime();
 				sceAudioOutOutput(ch, mus->cur_audiobuf);	
 			} else {
 				// Check if we finished a non-looping audio playback
@@ -218,7 +249,7 @@ static int audioThread(unsigned int args, void* arg) {
 						free(mus);
 						mus = NULL;
 					} else {
-						mus->handle = fopen(mus->filepath,"rb");
+						mus->handle = open_audio_file(mus->filepath);
 						mus->audioThread = 0xFF;
 					}
 					availThreads[id] = true;
@@ -388,6 +419,7 @@ static int lua_jumptotime(lua_State *L) {
 	if (mus->length >= 0 && seconds > mus->length)
 		seconds = mus->length;
 	mus->seekRequest = seconds;
+	mus->position = seconds;
 	return 0;
 }
 
@@ -427,19 +459,32 @@ static int lua_opensound(lua_State *L) {
 	DecodedMusic *memblock = (DecodedMusic*)malloc(sizeof(DecodedMusic));
 	
 	// Opening file and checking for magic
-	FILE *f = fopen(path, "rb");
+	FILE *f = open_audio_file(path);
 #ifndef SKIP_ERROR_HANDLING
-	if (f == NULL)
-		return luaL_error(L, "file doesn't exist.");
-	uint32_t magic;
-	fread(&magic, 1, 4, f);	
-	if (magic != 0x03334449 /* MP3 */ && magic != 0x6468544D /* MIDI */ && magic != 0x5367674F /* OGG */ && magic != 0x46464952 /* WAV */ && magic != 0x4D524F46 /* AIF */ && magic != 0x56485350 /* PSHV */) {
-		fclose(f);
+	if (f == NULL) {
 		free(memblock);
-		return luaL_error(L, "unknown audio file format.");
+		return luaL_error(L, "file doesn't exist.");
+	}
+	uint32_t magic = 0;
+	fread(&magic, 1, 4, f);
+	// MP3: an ID3v2 tag of any version, or an MPEG audio frame sync at the start
+	bool mp3_start = (magic & 0x00FFFFFF) == 0x00334449 || ((magic & 0xFF) == 0xFF && (magic & 0xE000) == 0xE000);
+	if (mp3_start) {
+		magic = 0x03334449;
+	} else if (magic != 0x6468544D /* MIDI */ && magic != 0x5367674F /* OGG */ && magic != 0x46464952 /* WAV */ && magic != 0x4D524F46 /* AIF */ && magic != 0x56485350 /* PSHV */) {
+		// MP3s with other data before the first frame
+		fseek(f, 0, SEEK_SET);
+		if (Mpg123Decoder::IsMp3(f)) {
+			magic = 0x03334449;
+		} else {
+			fclose(f);
+			free(memblock);
+			return luaL_error(L, "unknown audio file format.");
+		}
 	}
 	fseek(f, 0, SEEK_SET);
 #endif
+	double open_length = -1;
 	
 	// Metadata extraction
 	uint32_t half_magic = 0xDEADBEEF, info_size = 0xDEADBEEF, offset;
@@ -461,24 +506,37 @@ static int lua_opensound(lua_State *L) {
 		handle = mpg123_new(nullptr, nullptr);
 		replace_header_handle(handle);
 		if ((mpg123_open_handle(handle, f)) != MPG123_OK){
+			lua_pushstring(L, mpg123_strerror(handle));
+			mpg123_delete(handle);
 			fclose(f);
 			free(memblock);
-			return luaL_error(L, mpg123_strerror(handle));
+			return lua_error(L);
 		}
+		// The scan reads the whole file, which also gives the exact length
 		mpg123_scan(handle);
+		{
+			long rate = 0;
+			int chs, enc;
+			off_t samples = mpg123_length(handle);
+			if (samples > 0 && mpg123_getformat(handle, &rate, &chs, &enc) == MPG123_OK && rate > 0)
+				open_length = (double)samples / rate;
+		}
 		i = mpg123_meta_check(handle);
 		if (i & MPG123_ID3 && mpg123_id3(handle, &v1, &v2) == MPG123_OK){
-			if (v2 == nullptr){
-				strcpy(memblock->author, v1->artist);
-				strcpy(memblock->title, v1->title);
-			}else{
-				strcpy(memblock->author, v2->artist->p);
-				strcpy(memblock->title, v2->title->p);
+			if (v2 != nullptr) {
+				copy_id3v2(memblock->author, sizeof(memblock->author), v2->artist);
+				copy_id3v2(memblock->title, sizeof(memblock->title), v2->title);
+			}
+			if (v1 != nullptr) {
+				if (memblock->author[0] == 0)
+					copy_id3v1(memblock->author, v1->artist, sizeof(v1->artist));
+				if (memblock->title[0] == 0)
+					copy_id3v1(memblock->title, v1->title, sizeof(v1->title));
 			}
 		}
 		mpg123_close(handle);
 		mpg123_delete(handle);
-		f = fopen(path, "rb");
+		f = open_audio_file(path);
 		break;
 	case 0x5367674F: // OGG
 		fseek(f, 0x60, SEEK_SET);
@@ -559,7 +617,7 @@ static int lua_opensound(lua_State *L) {
 	memblock->audioThread = 0xFF;
 	memblock->tempBlock = false;
 	memblock->position = 0;
-	memblock->length = -1;
+	memblock->length = open_length;
 	memblock->seekRequest = -1;
 	sprintf(memblock->filepath, "%s", path);
 	lua_pushinteger(L,(uint32_t)memblock);
@@ -593,7 +651,7 @@ static int lua_play(lua_State *L) {
 		// We create a temporary duplicated and play it instead of the original one
 		DecodedMusic* dup = (DecodedMusic*)malloc(sizeof(DecodedMusic));
 		memcpy(dup, mus, sizeof(DecodedMusic));
-		dup->handle = fopen(dup->filepath, "rb");
+		dup->handle = open_audio_file(dup->filepath);
 		dup->tempBlock = true;
 		mus = dup;
 		

@@ -47,6 +47,12 @@ public:
 
 	bool SetFormat(int frequency, AudioDecoder::Format format, int channels) override;
 
+	double GetTime() const override;
+
+	double GetLength() const override;
+
+	bool SeekTime(double seconds) override;
+
 	static bool IsMp3(FILE* stream);
 private:
 	int FillBuffer(uint8_t* buffer, int length) override;

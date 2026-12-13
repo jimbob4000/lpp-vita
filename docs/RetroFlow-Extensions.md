@@ -543,13 +543,15 @@ instead.
 
 ### Song position
 
-These work with songs from `Sound.open` and `Sound.play`. Only **Ogg Vorbis** files support
-them; for other formats `Sound.getTime` and `Sound.getLength` return `nil`, and
-`Sound.jumpToTime` does nothing.
+These work with songs from `Sound.open` and `Sound.play`, in **Ogg Vorbis** and **MP3** files.
+For other formats `Sound.getTime` and `Sound.getLength` return `nil`, and `Sound.jumpToTime`
+does nothing.
 
 The song's audio thread does the seeking and keeps the position up to date, so these calls
-return straight away and are cheap enough to call every frame. A jump takes effect within a few
-milliseconds.
+return straight away and are cheap enough to call every frame. `Sound.jumpToTime` reports the
+new position at once; the audio follows when the seek finishes. Seeks are exact, including in
+variable bitrate MP3s. On a PS Vita most take under 50 ms; a long jump forward in a large MP3
+can take up to about 300 ms, because mpg123 has to step through the frames in between.
 
 `Sound.getVolume`, useful for a volume display, is part of upstream lpp-vita.
 
@@ -628,8 +630,12 @@ local len = Sound.getLength(song)
 |---|---|
 | song | A song from `Sound.open`. |
 
-**Returns** The length in seconds, or `nil` if the format doesn't support it. It's also `nil`
-until the song has started playing, because the length is read when playback starts.
+**Returns** The length in seconds, or `nil` if the format doesn't support it.
+
+When the length is known:
+- **MP3:** straight after `Sound.open`, which reads the whole file and measures the exact
+  length, even for variable bitrate files.
+- **Ogg:** once the song has started playing; until then it's `nil`.
 
 ### Sound.jumpToTime()
 
@@ -746,6 +752,24 @@ passing it straight to `Graphics.loadImageAsync` gives it two arguments and rais
 local escaped = path:gsub("%%", "%%%%")
 Graphics.loadImageAsync(escaped)
 ```
+
+### Sound.open with MP3 files
+
+- **More MP3s open.** Upstream only accepts MP3s that start with an ID3 **v2.3** tag. Files with
+  ID3 v2.2 or v2.4 tags, with no tag, or with other data before the first audio frame failed with
+  "unknown audio file format." These now open.
+- **Tags are read safely.** Upstream could crash on an ID3v2 tag with no artist or title, and
+  could read past the end of long or ID3v1 fields. Missing fields are now empty strings; ID3v1 is
+  used when ID3v2 lacks a field.
+- **Known limit:** ID3 tags written with "unsynchronisation" (rare; about 1 file in 5,000 in a
+  test library) can give a cut-short title or a missing artist. The audio is unaffected.
+
+### Audio files are read with a larger buffer
+
+`Sound.open` and the audio threads read audio files through a 64 KB buffer instead of the 1 KB
+default. Decoders read in small pieces, and each piece was a separate memory card read. Opening
+an MP3 is about three times faster (a 6.8 MB file went from 2.6 s to 0.7 s), and seeking in
+MP3s became practical. Each song handle that's open uses 64 KB more memory.
 
 ### Start-up
 
