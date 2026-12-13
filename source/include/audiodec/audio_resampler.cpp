@@ -290,6 +290,30 @@ int AudioResampler::GetTicks() const {
 	return wrapped_decoder->GetTicks();
 }
 
+double AudioResampler::GetTime() const {
+	return wrapped_decoder->GetTime();
+}
+
+double AudioResampler::GetLength() const {
+	return wrapped_decoder->GetLength();
+}
+
+bool AudioResampler::SeekTime(double seconds) {
+	if (wrapped_decoder->SeekTime(seconds)) {
+		// Drop audio buffered from the old position
+		conversion_data.input_frames = 0;
+		conversion_data.input_frames_used = 0;
+		finished = wrapped_decoder->IsFinished();
+		#if defined(HAVE_LIBSPEEXDSP)
+			speex_resampler_reset_mem(conversion_state);
+		#elif defined(HAVE_LIBSAMPLERATE)
+			src_reset(conversion_state);
+		#endif
+		return true;
+	}
+	return false;
+}
+
 bool AudioResampler::IsFinished() const {
 	return finished;
 }

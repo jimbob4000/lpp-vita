@@ -136,6 +136,9 @@ static int audioThread(unsigned int args, void* arg) {
 		
 		sceAudioOutSetConfig(ch, -1, -1, (SceAudioOutMode)(chns-1));
 		
+		mus->length = audio_decoder[id]->GetLength();
+		mus->position = audio_decoder[id]->GetTime();
+		
 		// Initializing audio buffers
 		mus->audiobuf = (uint8_t*)malloc(BUFSIZE);
 		mus->audiobuf2 = (uint8_t*)malloc(BUFSIZE);
@@ -179,6 +182,14 @@ static int audioThread(unsigned int args, void* arg) {
 				
 			}
 			
+			// Seeks run here so the decoder is only used by this thread
+			if (mus->seekRequest >= 0) {
+				double target = mus->seekRequest;
+				mus->seekRequest = -1;
+				if (audio_decoder[id]->SeekTime(target))
+					mus->position = audio_decoder[id]->GetTime();
+			}
+			
 			// Check if a volume change request arrived
 			if (mus->volume != old_volume) {
 				int vol_stereo_new[] = {mus->volume, mus->volume};
@@ -194,6 +205,7 @@ static int audioThread(unsigned int args, void* arg) {
 				if (mus->cur_audiobuf == mus->audiobuf) mus->cur_audiobuf = mus->audiobuf2;
 				else mus->cur_audiobuf = mus->audiobuf;
 				audio_decoder[id]->Decode(mus->cur_audiobuf, (chns > 1) ? BUFSIZE : BUFSIZE_MONO);
+				mus->position = audio_decoder[id]->GetTime();
 				sceAudioOutOutput(ch, mus->cur_audiobuf);	
 			} else {
 				// Check if we finished a non-looping audio playback
@@ -333,6 +345,50 @@ static int lua_getvol(lua_State *L) {
 	DecodedMusic *mus = (DecodedMusic*)luaL_checkinteger(L, 1);
 	lua_pushinteger(L, mus->volume);
 	return 1;
+}
+
+static int lua_gettime(lua_State *L) {
+	int argc = lua_gettop(L);
+#ifndef SKIP_ERROR_HANDLING
+	if (argc != 1)
+		return luaL_error(L, "wrong number of arguments");
+#endif
+	DecodedMusic *mus = (DecodedMusic*)luaL_checkinteger(L, 1);
+	double pos = mus->position;
+	if (pos < 0)
+		return 0;
+	lua_pushnumber(L, pos);
+	return 1;
+}
+
+static int lua_getlength(lua_State *L) {
+	int argc = lua_gettop(L);
+#ifndef SKIP_ERROR_HANDLING
+	if (argc != 1)
+		return luaL_error(L, "wrong number of arguments");
+#endif
+	DecodedMusic *mus = (DecodedMusic*)luaL_checkinteger(L, 1);
+	double len = mus->length;
+	if (len < 0)
+		return 0;
+	lua_pushnumber(L, len);
+	return 1;
+}
+
+static int lua_jumptotime(lua_State *L) {
+	int argc = lua_gettop(L);
+#ifndef SKIP_ERROR_HANDLING
+	if (argc != 2)
+		return luaL_error(L, "wrong number of arguments");
+#endif
+	DecodedMusic *mus = (DecodedMusic*)luaL_checkinteger(L, 1);
+	double seconds = luaL_checknumber(L, 2);
+	if (seconds < 0)
+		seconds = 0;
+	if (mus->length >= 0 && seconds > mus->length)
+		seconds = mus->length;
+	mus->seekRequest = seconds;
+	return 0;
 }
 
 static int lua_isplaying(lua_State *L) {
@@ -502,6 +558,9 @@ static int lua_opensound(lua_State *L) {
 	memblock->isPlaying = false;
 	memblock->audioThread = 0xFF;
 	memblock->tempBlock = false;
+	memblock->position = 0;
+	memblock->length = -1;
+	memblock->seekRequest = -1;
 	sprintf(memblock->filepath, "%s", path);
 	lua_pushinteger(L,(uint32_t)memblock);
 	return 1;
@@ -546,6 +605,7 @@ static int lua_play(lua_State *L) {
 	mus->closeTrigger = false;
 	mus->isPlaying = true;
 	mus->volume = 32767;
+	mus->position = (mus->seekRequest >= 0) ? mus->seekRequest : 0;
 	
 	// Waiting till track slot is free
 	sceKernelWaitSema(NewTrack_Mutex, 1, NULL);
@@ -603,6 +663,9 @@ static const luaL_Reg Sound_functions[] = {
 	{"playShutter",  lua_playshutter},
 	{"setVolume",    lua_setvol},
 	{"getVolume",    lua_getvol},
+	{"getTime",      lua_gettime},
+	{"getLength",    lua_getlength},
+	{"jumpToTime",   lua_jumptotime},
 	{"getTitle",     lua_getTitle},
 	{"getAuthor",    lua_getAuthor},
 	{"pause",        lua_pause},

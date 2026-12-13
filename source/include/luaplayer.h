@@ -109,6 +109,9 @@ struct DecodedMusic{
 	char title[256];
 	char author[256];
 	bool tempBlock;
+	volatile double position;    // seconds, updated by the audio thread; -1 if the format can't tell
+	volatile double length;      // seconds, known once playback starts; -1 if unknown
+	volatile double seekRequest; // seconds, picked up by the audio thread; -1 if none
 };
 
 #endif

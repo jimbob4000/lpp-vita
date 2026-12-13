@@ -471,8 +471,16 @@ Notes:
 
 ## Sound
 
-A separate player for short sound effects such as menu clicks. It doesn't affect `Sound.open`,
-`Sound.play` or the other `Sound` functions.
+Two additions to the `Sound` module:
+
+- [A sound effect player](#soundopeneffect) for short sounds such as menu clicks.
+- [Song position](#song-position): reading and changing the playback position of a song opened
+  with `Sound.open`, for building a music player.
+
+### Sound effects
+
+A separate player for short sound effects. It doesn't affect `Sound.open`, `Sound.play` or the
+other `Sound` functions.
 
 An effect is decoded once into memory. Playing it then needs no file access and no decoder
 start-up. All effects share one audio port, which stays open and plays silence when idle. This
@@ -532,6 +540,124 @@ Notes:
 
 *Used in RetroFlow* for the click sound. With an older eboot, RetroFlow uses `Sound.play`
 instead.
+
+### Song position
+
+These work with songs from `Sound.open` and `Sound.play`. Only **Ogg Vorbis** files support
+them; for other formats `Sound.getTime` and `Sound.getLength` return `nil`, and
+`Sound.jumpToTime` does nothing.
+
+The song's audio thread does the seeking and keeps the position up to date, so these calls
+return straight away and are cheap enough to call every frame. A jump takes effect within a few
+milliseconds.
+
+`Sound.getVolume`, useful for a volume display, is part of upstream lpp-vita.
+
+**Usage example** (a progress bar and seek controls):
+```lua
+Sound.init()
+local song = Sound.open("ux0:/data/MyApp/music/track.ogg")
+Sound.play(song, false)
+
+while true do
+    local pad = Controls.read()
+    local t = Sound.getTime(song)
+    local len = Sound.getLength(song)
+
+    if Controls.check(pad, SCE_CTRL_RIGHT) and t then
+        Sound.jumpToTime(song, t + 10)
+    end
+
+    Graphics.initBlend()
+    Screen.clear()
+    if t and len then
+        Graphics.debugPrint(20, 20, string.format("%d:%02d / %d:%02d",
+            math.floor(t / 60), math.floor(t % 60), math.floor(len / 60), math.floor(len % 60)),
+            Color.new(255, 255, 255))
+        Graphics.fillRect(20, 20 + 920 * t / len, 60, 80, Color.new(80, 160, 255))
+    end
+    Graphics.termBlend()
+    Screen.flip()
+end
+```
+
+### Sound.getTime()
+
+```
+number Sound.getTime(int song)
+```
+
+Get the playback position of a song.
+
+**Usage example:**
+```lua
+local seconds = Sound.getTime(song)
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| song | A song from `Sound.open`. |
+
+**Returns** The position in seconds, with a fractional part (for example `30.982`), or `nil` if
+the format doesn't support it.
+
+Notes:
+- `0` before the song is played, unless `Sound.jumpToTime` was called first.
+- The value doesn't change while the song is paused.
+- When a song that isn't looping finishes, it stays at the song's length.
+- A looping song goes back to `0` when it wraps.
+
+### Sound.getLength()
+
+```
+number Sound.getLength(int song)
+```
+
+Get the length of a song.
+
+**Usage example:**
+```lua
+local len = Sound.getLength(song)
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| song | A song from `Sound.open`. |
+
+**Returns** The length in seconds, or `nil` if the format doesn't support it. It's also `nil`
+until the song has started playing, because the length is read when playback starts.
+
+### Sound.jumpToTime()
+
+```
+void Sound.jumpToTime(int song, number seconds)
+```
+
+Move the playback position of a song.
+
+**Usage example:**
+```lua
+Sound.jumpToTime(song, 90)          -- go to 1:30
+Sound.jumpToTime(song, 0)           -- back to the start
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| song | A song from `Sound.open`. |
+| seconds | The new position. Values below `0` become `0`, and values past the end stop at the end. |
+
+Notes:
+- Works while the song is playing or paused. A paused song stays paused at the new position.
+- Called before `Sound.play`, the song starts from that position.
+- Jumping to the end of a song that isn't looping makes it finish, the same as reaching the end
+  normally.
+- Seeking uses sample positions, so the position is exact.
 
 ---
 

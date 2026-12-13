@@ -394,6 +394,18 @@ int AudioDecoder::GetTicks() const {
 	return 0;
 }
 
+double AudioDecoder::GetTime() const {
+	return -1;
+}
+
+double AudioDecoder::GetLength() const {
+	return -1;
+}
+
+bool AudioDecoder::SeekTime(double) {
+	return false;
+}
+
 int AudioDecoder::GetSamplesizeForFormat(AudioDecoder::Format format) {
 	switch (format) {
 		case Format::S8:

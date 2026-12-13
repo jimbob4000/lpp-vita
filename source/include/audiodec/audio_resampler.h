@@ -98,6 +98,12 @@ public:
 	 * @return Amount of MIDI ticks.
 	 */
 	int GetTicks() const override;
+
+	double GetTime() const override;
+
+	double GetLength() const override;
+
+	bool SeekTime(double seconds) override;
 	
 	/**
 	 * Returns wheter the resampled audio stream is finished

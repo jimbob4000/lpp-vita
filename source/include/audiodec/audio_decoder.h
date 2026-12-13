@@ -282,6 +282,23 @@ public:
 	virtual int GetTicks() const;
 
 	/**
+	 * Returns the playback position in seconds, or -1 if the format can't tell.
+	 */
+	virtual double GetTime() const;
+
+	/**
+	 * Returns the length of the stream in seconds, or -1 if unknown.
+	 */
+	virtual double GetLength() const;
+
+	/**
+	 * Seeks to a position in seconds.
+	 *
+	 * @return Whether the seek was successful
+	 */
+	virtual bool SeekTime(double seconds);
+
+	/**
 	 * Returns the amount of bytes per sample.
 	 *
 	 * @param Sample format

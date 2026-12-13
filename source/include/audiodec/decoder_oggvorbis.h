@@ -51,6 +51,12 @@ public:
 	bool SetFormat(int frequency, AudioDecoder::Format format, int channels) override;
 
 	bool SetPitch(int pitch) override;
+
+	double GetTime() const override;
+
+	double GetLength() const override;
+
+	bool SeekTime(double seconds) override;
 private:
 	int FillBuffer(uint8_t* buffer, int length) override;
 

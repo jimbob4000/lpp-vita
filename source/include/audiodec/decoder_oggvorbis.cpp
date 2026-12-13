@@ -85,6 +85,47 @@ bool OggVorbisDecoder::Seek(size_t offset, Origin origin) {
 	return false;
 }
 
+double OggVorbisDecoder::GetTime() const {
+#ifdef HAVE_TREMOR
+	return ovf ? ov_time_tell(ovf) / 1000.0 : -1;
+#else
+	return ovf ? ov_time_tell(ovf) : -1;
+#endif
+}
+
+double OggVorbisDecoder::GetLength() const {
+	if (!ovf)
+		return -1;
+#ifdef HAVE_TREMOR
+	ogg_int64_t ms = ov_time_total(ovf, -1);
+	return ms < 0 ? -1 : ms / 1000.0;
+#else
+	double total = ov_time_total(ovf, -1);
+	return total < 0 ? -1 : total;
+#endif
+}
+
+bool OggVorbisDecoder::SeekTime(double seconds) {
+	if (!ovf)
+		return false;
+	if (seconds < 0)
+		seconds = 0;
+#ifdef HAVE_TREMOR
+	if (ov_time_seek(ovf, (ogg_int64_t)(seconds * 1000.0)) != 0)
+		return false;
+#else
+	// Seek by sample so a jump to (or past) the end lands exactly on the end
+	ogg_int64_t total = ov_pcm_total(ovf, -1);
+	ogg_int64_t pos = (ogg_int64_t)(seconds * frequency);
+	if (total >= 0 && pos > total)
+		pos = total;
+	if (ov_pcm_seek(ovf, pos) != 0)
+		return false;
+#endif
+	finished = false;
+	return true;
+}
+
 bool OggVorbisDecoder::IsFinished() const {
 	if (!ovf)
 		return false;
