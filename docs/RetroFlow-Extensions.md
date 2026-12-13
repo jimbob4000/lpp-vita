@@ -633,11 +633,14 @@ local len = Sound.getLength(song)
 |---|---|
 | song | A song from `Sound.open`. |
 
-**Returns** The length in seconds, or `nil` if the format doesn't support it.
+**Returns** The length in seconds, or `nil` if the format doesn't support it. When a song
+finishes playing, its length is set to where it actually ended.
 
 When the length is known:
-- **MP3:** straight after `Sound.open`, which reads the whole file and measures the exact
-  length, even for variable bitrate files.
+- **MP3:** straight after `Sound.open`. It comes from the file's Xing/Info header, or for
+  constant bitrate files from the frame size measured at the start of the file. It's within a
+  few hundredths of a second of the real length. VBRI files and variable bitrate files without
+  a header are read in full to measure it, which takes longer to open.
 - **Ogg:** once the song has started playing; until then it's `nil`.
 
 ### Sound.jumpToTime()
@@ -761,6 +764,9 @@ Graphics.loadImageAsync(escaped)
 - **More MP3s open.** Upstream only accepts MP3s that start with an ID3 **v2.3** tag. Files with
   ID3 v2.2 or v2.4 tags, with no tag, or with other data before the first audio frame failed with
   "unknown audio file format." These now open.
+- **Opening is quick.** Upstream reads the whole MP3 file when opening it. Now only the tags and
+  the start of the audio are read, apart from the rare files described under
+  [Sound.getLength](#soundgetlength). On a PS Vita, MP3s open in about 60–180 ms.
 - **Tags are read safely.** Upstream could crash on an ID3v2 tag with no artist or title, and
   could read past the end of long or ID3v1 fields. Missing fields are now empty strings; ID3v1 is
   used when ID3v2 lacks a field.
@@ -770,9 +776,8 @@ Graphics.loadImageAsync(escaped)
 ### Audio files are read with a larger buffer
 
 `Sound.open` and the audio threads read audio files through a 64 KB buffer instead of the 1 KB
-default. Decoders read in small pieces, and each piece was a separate memory card read. Opening
-an MP3 is about three times faster (a 6.8 MB file went from 2.6 s to 0.7 s), and seeking in
-MP3s became practical. Each song handle that's open uses 64 KB more memory.
+default. Decoders read in small pieces, and each piece was a separate memory card read. Seeking in
+MP3s became practical: most jumps take under 50 ms. Each song handle that's open uses 64 KB more memory.
 
 ### Start-up
 

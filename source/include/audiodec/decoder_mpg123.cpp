@@ -220,8 +220,15 @@ bool Mpg123Decoder::SeekTime(double seconds) {
 	// No clamp here: mpg123_length can be an estimate for VBR files. Sound.jumpToTime
 	// already limits the target to the exact length found when the file was opened.
 	off_t target = (off_t)(seconds * rate);
-	if (mpg123_seek(handle.get(), target, SEEK_SET) < 0)
+	if (mpg123_seek(handle.get(), target, SEEK_SET) < 0) {
+		// A forward jump past the real end (the length can be an estimate): treat it as the end
+		off_t now = mpg123_tell(handle.get());
+		if (now >= 0 && target > now) {
+			finished = true;
+			return true;
+		}
 		return false;
+	}
 	finished = false;
 	return true;
 }

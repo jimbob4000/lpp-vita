@@ -65,6 +65,98 @@ static FILE *open_audio_file(const char *path) {
 	return f;
 }
 
+// MP3 length without reading the whole file.
+// Files with a Xing/Info header: mpg123 reads the length from it.
+// Constant bitrate files without one: the average frame size over the first 64 KB of audio
+// gives the frame count (some encoders never pad frames, so the bitrate alone isn't enough).
+// VBRI files and variable bitrate files without a header need mpg123's full scan.
+enum { MP3_LEN_SCAN, MP3_LEN_MPG123, MP3_LEN_PROBED };
+
+static int mp3_frame(const uint8_t *b, int *spf, int *sr, int *size) {
+	static const int br1[] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
+	static const int br2[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
+	static const int srs[4][3] = {{11025, 12000, 8000}, {0, 0, 0}, {22050, 24000, 16000}, {44100, 48000, 32000}};
+	if (b[0] != 0xFF || (b[1] & 0xE0) != 0xE0)
+		return 0;
+	int ver = (b[1] >> 3) & 3, layer = (b[1] >> 1) & 3, bi = b[2] >> 4, si = (b[2] >> 2) & 3;
+	if (ver == 1 || layer != 1 || bi == 0 || bi == 15 || si == 3)
+		return 0; // only MPEG layer III
+	int kbps = (ver == 3) ? br1[bi] : br2[bi];
+	*sr = srs[ver][si];
+	*spf = (ver == 3) ? 1152 : 576;
+	*size = ((ver == 3) ? 144 : 72) * kbps * 1000 / *sr + ((b[2] >> 1) & 1);
+	return kbps;
+}
+
+static int mp3_probe_length(FILE *f, double *length) {
+	int kind = MP3_LEN_SCAN;
+	uint8_t h[10];
+	long start = 0;
+	fseek(f, 0, SEEK_END);
+	long file_size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (fread(h, 1, 10, f) == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {
+		start = 10 + ((h[6] & 0x7F) << 21 | (h[7] & 0x7F) << 14 | (h[8] & 0x7F) << 7 | (h[9] & 0x7F));
+		if (h[3] == 4 && (h[5] & 0x10))
+			start += 10; // ID3v2.4 footer
+	}
+	long tail = 0;
+	char tag[3];
+	fseek(f, file_size - 128, SEEK_SET);
+	if (fread(tag, 1, 3, f) == 3 && memcmp(tag, "TAG", 3) == 0)
+		tail = 128; // ID3v1
+
+	const size_t bufsize = 64 * 1024;
+	uint8_t *buf = (uint8_t*)malloc(bufsize);
+	if (buf) {
+		fseek(f, start, SEEK_SET);
+		size_t n = fread(buf, 1, bufsize, f);
+		int spf, sr, size, spf2, sr2, size2;
+		size_t i = 0;
+		// First frame: a valid header followed by another valid header
+		for (; i + 4 <= n; i++) {
+			if (mp3_frame(&buf[i], &spf, &sr, &size) && i + size + 4 <= n && mp3_frame(&buf[i + size], &spf2, &sr2, &size2))
+				break;
+		}
+		if (i + 4 <= n) {
+			size_t window = (n - i < 200) ? n - i : 200;
+			bool xing = false, vbri = false;
+			for (size_t k = 0; k + 4 <= window; k++) {
+				const uint8_t *c = &buf[i + k];
+				if (!memcmp(c, "Xing", 4) || !memcmp(c, "Info", 4)) xing = true;
+				if (!memcmp(c, "VBRI", 4)) vbri = true;
+			}
+			if (xing) {
+				kind = MP3_LEN_MPG123;
+			} else if (!vbri) {
+				size_t j = i;
+				int frames = 0, first_kbps = 0;
+				bool constant = true;
+				while (j + 4 <= n) {
+					int kbps = mp3_frame(&buf[j], &spf2, &sr2, &size2);
+					if (!kbps || j + size2 > n)
+						break;
+					if (!first_kbps)
+						first_kbps = kbps;
+					else if (kbps != first_kbps || sr2 != sr)
+						constant = false;
+					frames++;
+					j += size2;
+				}
+				if (constant && frames >= 10) {
+					double avg = (double)(j - i) / frames;
+					double audio = (double)(file_size - start - (long)i - tail);
+					*length = audio / avg * spf / sr;
+					kind = MP3_LEN_PROBED;
+				}
+			}
+		}
+		free(buf);
+	}
+	fseek(f, 0, SEEK_SET);
+	return kind;
+}
+
 // Copies an ID3v2 text field (UTF-8 from mpg123); the field may be missing
 static void copy_id3v2(char *dst, size_t size, mpg123_string *src) {
 	if (src && src->p && src->fill > 0) {
@@ -229,7 +321,12 @@ static int audioThread(unsigned int args, void* arg) {
 			
 			if (mus->isPlaying) {
 				// Check if audio playback finished
-				if ((!mus->loop) && audio_decoder[id]->IsFinished()) mus->isPlaying = false;
+				if ((!mus->loop) && audio_decoder[id]->IsFinished()) {
+					mus->isPlaying = false;
+					// The real end: corrects an estimated length
+					if (mus->position > 0)
+						mus->length = mus->position;
+				}
 				
 				// Update audio output
 				if (mus->cur_audiobuf == mus->audiobuf) mus->cur_audiobuf = mus->audiobuf2;
@@ -485,6 +582,7 @@ static int lua_opensound(lua_State *L) {
 	fseek(f, 0, SEEK_SET);
 #endif
 	double open_length = -1;
+	int mp3_len = MP3_LEN_SCAN;
 	
 	// Metadata extraction
 	uint32_t half_magic = 0xDEADBEEF, info_size = 0xDEADBEEF, offset;
@@ -503,6 +601,7 @@ static int lua_opensound(lua_State *L) {
 			mpg123_init();
 			mpg123_inited = true;
 		}
+		mp3_len = mp3_probe_length(f, &open_length);
 		handle = mpg123_new(nullptr, nullptr);
 		replace_header_handle(handle);
 		if ((mpg123_open_handle(handle, f)) != MPG123_OK){
@@ -512,14 +611,17 @@ static int lua_opensound(lua_State *L) {
 			free(memblock);
 			return lua_error(L);
 		}
-		// The scan reads the whole file, which also gives the exact length
-		mpg123_scan(handle);
+		// Reading the format parses the ID3v2 tag and the first frame
+		if (mp3_len == MP3_LEN_SCAN)
+			mpg123_scan(handle);
 		{
 			long rate = 0;
 			int chs, enc;
-			off_t samples = mpg123_length(handle);
-			if (samples > 0 && mpg123_getformat(handle, &rate, &chs, &enc) == MPG123_OK && rate > 0)
-				open_length = (double)samples / rate;
+			if (mpg123_getformat(handle, &rate, &chs, &enc) == MPG123_OK && rate > 0 && mp3_len != MP3_LEN_PROBED) {
+				off_t samples = mpg123_length(handle);
+				if (samples > 0)
+					open_length = (double)samples / rate;
+			}
 		}
 		i = mpg123_meta_check(handle);
 		if (i & MPG123_ID3 && mpg123_id3(handle, &v1, &v2) == MPG123_OK){
